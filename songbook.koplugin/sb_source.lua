@@ -3,8 +3,12 @@ local Html = require("sb_html")
 local Source = {}
 local kinds = { Chords=true, Tab=true, Tabs=true, Bass=true, ["Bass Tabs"]=true, Ukulele=true, ["Ukulele Chords"]=true }
 
+local function encodeByte(c)
+    return string.format("%%%02X", c:byte())
+end
+
 function Source.searchURL(query, page)
-    local encoded = query:gsub("[^%w_.~-]", function(c) return string.format("%%%02X", c:byte()) end)
+    local encoded = query:gsub("[^%w_.~-]", encodeByte)
     return "https://www.ultimate-guitar.com/search.php?search_type=title&value=" .. encoded .. "&page=" .. (page or 1)
 end
 
@@ -12,6 +16,8 @@ function Source.tabURL(url)
     if type(url) ~= "string" then return end
     url = url:match("^[^?#]+") or ""
     if url:match("^/tab/") then url = "https://tabs.ultimate-guitar.com" .. url end
+    -- Some results contain literal UTF-8 slugs. Keep existing escapes intact.
+    url = url:gsub("[\128-\255]", encodeByte)
     if url:match("^https://tabs%.ultimate%-guitar%.com/tab/[%w_/.%%~-]+%-%d+/?$") then return url end
 end
 
@@ -34,7 +40,7 @@ local function linkedResults(html)
                 if slugs[slug] and name~="" then
                     local title,version=name:match("^(.-)%s*%([Vv]er%s+(%d+)%)%s*$")
                     local who=artist
-                    if who=="" then who=(url:match("/tab/([^/]+)/") or ""):gsub("-"," ") end
+                    if who=="" then who=(href:match("/tab/([^/]+)/") or ""):gsub("-"," ") end
                     rows[#rows+1]={song_name=title or name,artist_name=who,type=slugs[slug],
                         version=tonumber(version) or 1,tab_url=url}
                 end
