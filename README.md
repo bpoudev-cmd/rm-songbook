@@ -24,7 +24,7 @@ Use `--koreader-dir` to specify a custom KOReader directory on the tablet. Onlin
 - **Find music.** Search by title or artist, browse result pages, or paste a public Ultimate Guitar tab link. Supported text formats include chords, guitar tabs, bass tabs and ukulele arrangements. Opening a result attempts to save it for offline use. The parser depends on the site's page structure.
 - **Read.** Follow the left column down, then the right. Tap the right or left half to move forward or back, or swipe. Text sizes range from 6 to 24. Chord and lyric lines wrap together, as do the strings of a tab.
 - **Change key.** Step by semitone or choose an offset from −6 to +6. Select **Original** to reset. Transposition changes recognized chord symbols, leaving the source text and numeric tab positions intact.
-- **Check a fingering.** Open **Chords** to see six-string guitar diagrams for recognized chords in the current key. Browse alternate shapes where available. Fret numbers are relative to the nut or capo.
+- **Check a fingering.** Open **Chords** to see six-string guitar diagrams for recognized chords in the current key. The screen fits up to 12 chords per page, with larger diagrams for songs with six or fewer chords. Tap a chord to browse alternate shapes where available. Fret numbers are relative to the nut or capo.
 - **Build a set list.** Create or rename songbooks, filter by title or artist, and add songs from the reader, Saved songs or online search. Insert alphabetically or at the end, then reorder as needed. One saved arrangement can belong to several books. Removing it from one book leaves the saved copy available. Deleting it from Saved songs removes its memberships.
 
 ## Architecture

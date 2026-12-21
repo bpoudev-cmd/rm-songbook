@@ -9,6 +9,7 @@ local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 
 local Fingerings = InputContainer:extend{modal=true, covers_fullscreen=true}
+local CHORDS_PER_PAGE = 12
 local tuning = {4,9,14,19,23,28}
 local naturals = {C=0,D=2,E=4,F=5,G=7,A=9,B=11}
 local function pitch(note)
@@ -263,17 +264,24 @@ function Fingerings:init()
     self.variants={}
     self.reader.shapeChoice=self.reader.shapeChoice or {}
     self.page=1
-    self.cols=w>h and 3 or 2
-    self.rows=6/self.cols
     self.pad=math.floor(w*.043)
     self.top=math.floor(h*.14)
     self.bottom=math.floor(h*.905)
-    self.cellW=math.floor((w-self.pad*2)/self.cols)
-    self.cellH=math.floor((self.bottom-self.top)/self.rows)
+    self:updateGrid()
     self.nav=Font:getFace("cfont",16)
     self.small=Font:getFace("cfont",13)
     self.heading=Font:getFace("tfont",21)
     self.digit=Font:getFace("tfont",13)
+end
+
+function Fingerings:updateGrid()
+    -- Keep large diagrams for short songs and the six alternate fingerings.
+    local compact=not self.detail and #self.namesList>6
+    self.cols=compact and 3 or 2
+    self.rows=compact and 4 or 3
+    if self.dimen.w>self.dimen.h then self.cols,self.rows=self.rows,self.cols end
+    self.cellW=math.floor((self.dimen.w-self.pad*2)/self.cols)
+    self.cellH=math.floor((self.bottom-self.top)/self.rows)
 end
 
 function Fingerings:options(name)
@@ -329,7 +337,7 @@ function Fingerings:diagram(bb,x,y,name,shape,index,total)
 end
 
 function Fingerings:pageCount()
-    return math.max(1,math.ceil(#self.namesList/6))
+    return math.max(1,math.ceil(#self.namesList/CHORDS_PER_PAGE))
 end
 
 function Fingerings:paintTo(bb,x,y)
@@ -350,8 +358,8 @@ function Fingerings:paintTo(bb,x,y)
         label(bb,x+p,y+h*.43,w-2*p,"No chord symbols found",self.heading)
         label(bb,x+p,y+h*.5,w-2*p,"Use chord lines such as G   D   Em   C above the lyrics.",self.nav)
     else
-        local start=detail and 0 or (self.page-1)*6
-        for slot=1,6 do
+        local start=detail and 0 or (self.page-1)*CHORDS_PER_PAGE
+        for slot=1,self.cols*self.rows do
             local name=detail or self.namesList[start+slot]
             if not name then break end
             local shapes=self:options(name)
@@ -380,6 +388,7 @@ function Fingerings:paintTo(bb,x,y)
 end
 
 function Fingerings:refresh()
+    self:updateGrid()
     UIManager:setDirty(self,"ui")
     return true
 end
@@ -424,7 +433,7 @@ function Fingerings:onDiagramTap(_,ges)
             self.detail=nil
         end
     else
-        local name=self.namesList[(self.page-1)*6+slot]
+        local name=self.namesList[(self.page-1)*CHORDS_PER_PAGE+slot]
         if name and #self:options(name)>0 then self.detail=name end
     end
     return self:refresh()
