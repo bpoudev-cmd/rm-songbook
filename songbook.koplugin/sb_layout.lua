@@ -79,6 +79,18 @@ function Layout.pages(body,width,height,spacing,shift)
         if row.kind~="gap" or (#rows>0 and rows[#rows].kind~="gap") then rows[#rows+1]=row end
     end
     if #rows>0 and rows[#rows].kind=="gap" then table.remove(rows) end
+    local function advance(row,nextRow)
+        if row.kind=="gap" then return spacing.blank end
+        if nextRow and row.kind=="chord" and nextRow.kind=="lyric" then
+            -- A descending j in maj7 can reach a high accent in the lyric below.
+            if spacing.tallPair and row.s:find("j",1,true) and nextRow.s:find("[\128-\255]") then
+                return spacing.tallPair
+            end
+            return spacing.pair
+        end
+        if nextRow and row.kind=="lyric" and nextRow.kind=="chord" then return spacing.pair end
+        return spacing.normal
+    end
     local groups, pending={},{height=0}
     local function append(group)
         if #pending>0 and pending.height+group.height<=height then
@@ -103,9 +115,7 @@ function Layout.pages(body,width,height,spacing,shift)
         for _,group in ipairs(bands(set,width,line)) do
             group.height = 0
             for index, row in ipairs(group) do
-                local paired = row.kind == "chord" and group[index+1] and group[index+1].kind == "lyric"
-                row.advance = paired and spacing.pair or (row.kind == "gap" and spacing.blank or spacing.normal)
-                group.height = group.height + row.advance
+                group.height = group.height + advance(row,group[index+1])
             end
             if group[1].kind=="section" then
                 if #pending>0 then groups[#groups+1]=pending end
@@ -115,13 +125,28 @@ function Layout.pages(body,width,height,spacing,shift)
         i=i+1
     end
     if #pending>0 then groups[#groups+1]=pending end
+    -- Chord to lyric is inside a group. Lyric to chord crosses groups,
+    -- so count the tighter gap only if both rows fit in the same column.
+    local function heightAfter(used,k)
+        local group=groups[k]
+        if used>0 then
+            local previous=groups[k-1]
+            local tail=previous[#previous]
+            used=used-advance(tail,nil)+advance(tail,group[1])
+        end
+        return used+group.height
+    end
     local function pack(first,last,limit)
         local cols={{height=0}}
         for k=first,last do
             local group,col=groups[k],cols[#cols]
-            if col.height+group.height>limit then col={height=0}; cols[#cols+1]=col end
+            local nextHeight=heightAfter(col.height,k)
+            if nextHeight>limit then
+                col={height=0}; cols[#cols+1]=col
+                nextHeight=group.height
+            end
             if group[1].kind~="gap" or #col>0 then
-                col.height = col.height + group.height
+                col.height = nextHeight
                 for _,r in ipairs(group) do col[#col+1]=r end
             end
         end
@@ -133,17 +158,18 @@ function Layout.pages(body,width,height,spacing,shift)
         local last,used,col=first-1,0,1
         while last<#groups do
             local g=groups[last+1]
-            if used+g.height>height then
+            local nextHeight=heightAfter(used,last+1)
+            if nextHeight>height then
                 if col==2 then break end
-                col,used=2,0
+                col,used,nextHeight=2,0,g.height
             end
-            if used>0 or g[1].kind~="gap" then used=used+g.height end
+            if used>0 or g[1].kind~="gap" then used=nextHeight end
             last=last+1
         end
         local limit=height
         if last==#groups then
             local total,big=0,0
-            for k=first,last do total=total+groups[k].height; big=math.max(big,groups[k].height) end
+            for k=first,last do total=heightAfter(total,k); big=math.max(big,groups[k].height) end
             limit=math.min(height,math.max(big,math.ceil(total/2)))
             while limit<height and #pack(first,last,limit)>2 do limit=limit+1 end
         end
@@ -163,6 +189,10 @@ function Layout.pages(body,width,height,spacing,shift)
                     end
                 end
             end
+        end
+        -- Trial column breaks above share rows. Apply advances only after balancing.
+        for _,col in ipairs(cols) do
+            for j,row in ipairs(col) do row.advance=advance(row,col[j+1]) end
         end
         pages[#pages+1]={cols[1],cols[2] or {}}
         first=last+1

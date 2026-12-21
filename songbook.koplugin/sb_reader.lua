@@ -79,14 +79,15 @@ function Reader:reflow()
     self.chordButton=detailButton("Chords")
     local sample="MMMMMMMMMMMMMMMMMMMM"
     local sampleW, sampleH=probe(self.faces.body,sample)
-    -- Compact the pair but leave a pixel for accents and chord descenders.
+    -- Use the unpadded body height for both sides of a chord line.
     local _,pairHeight=probe(self.faces.body,sample,0)
     local _,sectionH=probe(self.faces.heading,"Chorus")
     local lineHeight = math.max(sampleH, sectionH)
     local oldStep = math.ceil(lineHeight * 1.17)
     local spacing = {
         normal = lineHeight + math.ceil((oldStep - lineHeight) / 2),
-        pair = math.min(sampleH, pairHeight + 1),
+        pair = math.ceil(pairHeight * 0.90),
+        tallPair = math.min(sampleH, pairHeight + 1),
         blank = math.ceil(oldStep / 2),
     }
     local columns=math.floor((self.colWidth-2)/(sampleW/#sample))
