@@ -1,4 +1,5 @@
 local Html=require("sb_html")
+local Source=require("sb_source")
 local json=require("rapidjson")
 local lfs=require("libs/libkoreader-lfs")
 local Shelf={dir="/home/root/songbook-scores"}
@@ -103,7 +104,7 @@ end
 
 function Shelf.fileFor(song)
     if song==require("sb_sample") then return practiceFile end
-    local id=song.url and song.url:match("%-(%d+)/?$")
+    local id=Source.tabId(song.url)
     return id and ("ug-"..id..".json")
 end
 

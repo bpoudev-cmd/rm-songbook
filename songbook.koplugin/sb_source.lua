@@ -1,7 +1,7 @@
 -- Only public, text-based Ultimate Guitar arrangements are supported.
 local Html = require("sb_html")
 local Source = {}
-local kinds = { Chords=true, Tab=true, Tabs=true, Bass=true, ["Bass Tabs"]=true, Ukulele=true, ["Ukulele Chords"]=true }
+local kinds = { Chords=true, Tab=true, Tabs=true, Bass=true, ["Bass Tabs"]=true, Ukulele=true, ["Ukulele Chords"]=true, ["Text tab"]=true }
 
 local function encodeByte(c)
     return string.format("%%%02X", c:byte())
@@ -12,13 +12,24 @@ function Source.searchURL(query, page)
     return "https://www.ultimate-guitar.com/search.php?search_type=title&value=" .. encoded .. "&page=" .. (page or 1)
 end
 
+-- The share link /tab/123 and the descriptive /tab/artist/title-chords-123
+-- identify the same arrangement. Use its ID for both deduplication and storage.
+function Source.tabId(url)
+    if type(url) ~= "string" then return end
+    local path = url:match("^https://tabs%.ultimate%-guitar%.com/tab/(.+)$")
+    if not path then return end
+    return path:match("^(%d+)/?$") or path:match("^[%w_/.%%~-]+%-(%d+)/?$")
+end
+
 function Source.tabURL(url)
     if type(url) ~= "string" then return end
-    url = url:match("^[^?#]+") or ""
+    -- A tab slug in embedded JSON can still contain &aelig; or &#230;.
+    -- Resolve these before treating # as the start of a fragment.
+    url = Html.repairCharacters(url):match("^[^?#]+") or ""
     if url:match("^/tab/") then url = "https://tabs.ultimate-guitar.com" .. url end
     -- Some results contain literal UTF-8 slugs. Keep existing escapes intact.
     url = url:gsub("[\128-\255]", encodeByte)
-    if url:match("^https://tabs%.ultimate%-guitar%.com/tab/[%w_/.%%~-]+%-%d+/?$") then return url end
+    if Source.tabId(url) then return url end
 end
 
 -- Keep entities intact here. Display fields are decoded after tags have been removed.
@@ -37,11 +48,14 @@ local function linkedResults(html)
             if url then
                 sawTabs=true
                 local slug=url:match("%-([a-z]+)%-%d+/?$")
-                if slugs[slug] and name~="" then
+                -- Numeric links carry no format. Check for a text score on open.
+                local numeric=url:match("/tab/%d+/?$")
+                local kind=numeric and "Text tab" or slugs[slug]
+                if kind and name~="" then
                     local title,version=name:match("^(.-)%s*%([Vv]er%s+(%d+)%)%s*$")
                     local who=artist
-                    if who=="" then who=(href:match("/tab/([^/]+)/") or ""):gsub("-"," ") end
-                    rows[#rows+1]={song_name=title or name,artist_name=who,type=slugs[slug],
+                    if who=="" and not numeric then who=(href:match("/tab/([^/]+)/") or ""):gsub("-"," ") end
+                    rows[#rows+1]={song_name=title or name,artist_name=who,type=kind,
                         version=tonumber(version) or 1,tab_url=url}
                 end
             elseif href:find("/artist/",1,true) and name~="" then artist=name
@@ -84,10 +98,17 @@ function Source.results(data)
     for _, v in ipairs(data.results) do
         if type(v) == "table" then
             local url = Source.tabURL(v.tab_url)
-            if url and kinds[v.type] and type(v.song_name) == "string" and not seen[url] then
-                seen[url] = true
+            -- Some rows have a usable tab ID but no usable title slug.
+            if not url and tostring(v.id):match("^%d+$") then
+                url = Source.tabURL("/tab/" .. tostring(v.id))
+            end
+            local id = Source.tabId(url)
+            local kind = v.type
+            if not kind and url and url:match("/tab/%d+/?$") then kind = "Text tab" end
+            if id and kinds[kind] and type(v.song_name) == "string" and not seen[id] then
+                seen[id] = true
                 rows[#rows+1] = {title=Html.text(v.song_name), artist=type(v.artist_name)=="string" and Html.text(v.artist_name) or "",
-                    kind=v.type, version=tonumber(v.version), url=url}
+                    kind=kind, version=tonumber(v.version), url=url}
             end
         end
     end
