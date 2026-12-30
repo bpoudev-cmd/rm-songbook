@@ -23,6 +23,7 @@ local function list(title,items,modal)
         is_popout=false,is_borderless=true}
     -- Leave this list on the stack so closing the next screen restores the selection.
     function m:onMenuSelect(item) if item.callback then item.callback() end; return true end
+    function m:onMenuHold(item) if item.hold_callback then item.hold_callback() end; return true end
     UIManager:show(m)
     return m
 end
@@ -78,6 +79,10 @@ local function readSong(song, origin, file)
     if file then
         local catalog
         catalog,problem=Shelf.catalog()
+        if catalog then
+            local ok,err=Shelf.recordOpen(catalog,file)
+            if not ok then problem=err end
+        end
         local offset=catalog and catalog.offsets[file]
         if type(offset)=="number" and offset%1==0 and math.abs(offset)<=6 then options.transpose=offset end
     end

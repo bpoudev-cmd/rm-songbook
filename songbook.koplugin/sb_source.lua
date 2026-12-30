@@ -125,6 +125,7 @@ function Source.song(data, selected)
     local song = {}
     for k,v in pairs(selected) do song[k]=v end
     local tab = type(data.tab)=="table" and data.tab or {}
+    song.version = tonumber(tab.version) or song.version
     song.title = type(tab.song_name)=="string" and Html.text(tab.song_name) or song.title
     if song.title=="Ultimate Guitar arrangement" and type(tab.page_title)=="string" then song.title=Html.text(tab.page_title) end
     song.artist = type(tab.artist_name)=="string" and Html.text(tab.artist_name) or song.artist

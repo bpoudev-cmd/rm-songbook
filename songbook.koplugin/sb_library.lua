@@ -14,6 +14,17 @@ local function action(text, callback, detail)
 end
 Browser.action = action
 
+local function versionLabel(entry)
+    local label=entry.kind or "Arrangement"
+    if entry.version then label=label.." v"..entry.version end
+    return label.." · #"..entry.file:match("^ug%-(%d+)")
+end
+
+local function bookDetail(entry)
+    if entry.multiple then return entry.artist.." · "..versionLabel(entry) end
+    return entry.artist
+end
+
 local function bookNames(state)
     local names = {}
     for name in pairs(state.books) do names[#names+1] = name end
@@ -43,7 +54,7 @@ function Browser.choosePosition(list, info, book, entry, onAdded, prepare)
     end
     items[#items+1]=action("Add at end",function() insert("end") end,"Position "..(#plan.ordered+1))
     for i,member in ipairs(plan.ordered) do
-        items[#items+1]=row(i..". Before "..member.title,function() insert(member.file) end,member.artist)
+        items[#items+1]=row(i..". Before "..member.title,function() insert(member.file) end,bookDetail(member))
     end
     items[#items+1]=action("Cancel",function() UIManager:close(menu) end)
     menu=list("Choose position · "..book,items,true)
@@ -106,6 +117,12 @@ function Browser:render()
     self.entries = self.entries or Shelf.entries()
     if not self.entries then self.info("Could not open the song folder."); return end
     local page = self.pages[#self.pages]
+    if page.kind=="versions" then
+        local _,byKey=Shelf.groups(self.entries,state)
+        page.group=byKey[page.key]
+        -- Deleting the penultimate version turns the group back into a single row.
+        if not page.group or #page.group.versions<2 then return self:back() end
+    end
     local title, items = self[page.kind](self, page, state)
     if self.menu then
         self.menu:switchItemTable(title, items, math.min(page.position or 1, #items))
@@ -158,8 +175,20 @@ function Browser:searchRows(page)
 end
 
 local function matches(entry, query)
-    return query == "" or Shelf.fold(entry.title):find(query, 1, true)
-        or Shelf.fold(entry.artist or ""):find(query, 1, true)
+    return query == "" or Shelf.searchKey(entry.title):find(query, 1, true)
+        or Shelf.searchKey(entry.artist):find(query, 1, true)
+end
+
+function Browser:openEntry(entry)
+    local song=Shelf.load(entry.file)
+    if song then self.readSong(song,"offline",entry.file)
+    else self.info("Could not read the saved arrangement.") end
+end
+
+local function groupLabel(group)
+    local entry=group.current
+    if #group.versions==1 then return entry.title,entry.artist end
+    return entry.title.." · "..entry.artist, #group.versions.." versions"
 end
 
 function Browser:songs(page, state)
@@ -190,23 +219,31 @@ function Browser:songs(page, state)
         self:render()
     end)
     local controls = #items
-    local query = Shelf.fold(page.query or "")
-    local entries = members and Shelf.orderedEntries(members, self.entries) or self.entries
-    for index, entry in ipairs(entries) do
+    local query = Shelf.searchKey(page.query)
+    local rows = members and Shelf.orderedEntries(members,self.entries) or Shelf.groups(self.entries,state)
+    for index, item in ipairs(rows) do
+        local entry = members and item or item.current
         if matches(entry, query) then
             local position = #items+1
             if page.focusFile == entry.file then page.position = position end
-            local title = page.book and (index .. ". " .. entry.title) or entry.title
-            items[position] = row(title, function()
-                page.position = position
-                if page.manage then
-                    self:push{kind="songOptions", entry=entry, book=page.book}
+            local title,detail
+            if members then
+                title,detail=index..". "..entry.title,bookDetail(entry)
+            else
+                title,detail=groupLabel(item)
+            end
+            local function manage()
+                page.position=position
+                if not members and #item.versions>1 then
+                    self:push{kind="versions",key=item.key}
                 else
-                    local song = Shelf.load(entry.file)
-                    if song then self.readSong(song, "offline", entry.file)
-                    else self.info("Could not read the saved arrangement.") end
+                    self:push{kind="songOptions",entry=entry,book=page.book,preferred=item.preferred~=nil}
                 end
-            end, entry.artist)
+            end
+            items[position] = row(title, function()
+                if page.manage then manage() else self:openEntry(entry) end
+            end, detail)
+            items[position].hold_callback=manage
         end
     end
     if #items == controls then
@@ -233,41 +270,85 @@ function Browser:pickSongs(page, state)
     local items = self:searchRows(page)
     items[#items+1] = action("Done", function() self:back() end)
     local controls = #items
-    local query = Shelf.fold(page.query or "")
+    local query = Shelf.searchKey(page.query)
     local members = state.books[page.book] or {}
-    for _, entry in ipairs(self.entries) do
-        if matches(entry, query) then
-            local selected = members[entry.file]
-            local position = #items+1
-            items[position] = row((selected and "✓ " or "") .. entry.title, function()
-                self:toggleMember(page.book,entry,selected,page,position)
-            end, entry.artist)
+    for _,group in ipairs(Shelf.groups(self.entries,state)) do
+        local entry=group.current
+        if matches(entry,query) then
+            local position=#items+1
+            local title,detail=groupLabel(group)
+            local selected=false
+            for _,version in ipairs(group.versions) do
+                if members[version.file] then selected=true; break end
+            end
+            items[position]=row((selected and "✓ " or "")..title,function()
+                if #group.versions>1 then
+                    page.position=position
+                    self:push{kind="versions",key=group.key,book=page.book}
+                else
+                    self:toggleMember(page.book,entry,selected,page,position)
+                end
+            end,detail)
         end
     end
     if #items == controls then items[#items+1] = {text="No matching saved songs", dim=true} end
     return "Choose songs · " .. page.book, items
 end
 
+function Browser:versions(page,state)
+    local group=page.group
+    local members=page.book and state.books[page.book]
+    local items={action("Done",function() self:back() end)}
+    for _,entry in ipairs(group.versions) do
+        local position=#items+1
+        local label=versionLabel(entry)
+        if entry.credit and entry.credit~="" then label=label.." · "..entry.credit end
+        local detail
+        if entry==group.preferred then detail="Preferred"
+        elseif entry==group.current then detail="Opens by default" end
+        local selected=members and members[entry.file]
+        items[position]=row((selected and "✓ " or "")..label,function()
+            page.position=position
+            if members then
+                self:toggleMember(page.book,entry,selected,page,position)
+            else
+                self:push{kind="songOptions",entry=entry,version=true,preferred=entry==group.preferred}
+            end
+        end,detail)
+    end
+    local title=page.book and "Choose versions · "..page.book or "Versions"
+    return title.." · "..group.current.title,items
+end
+
 function Browser:songOptions(page)
     local entry = page.entry
-    local items = {action("Choose songbooks…", function()
+    local items = {}
+    if page.version then
+        items[#items+1]=action("Open this version",function() self:openEntry(entry) end)
+    end
+    if page.version or page.preferred then
+        items[#items+1]=action(page.preferred and "Use last opened instead" or "Make preferred",function()
+            if self:changed(Shelf.setPreferred(entry,not page.preferred)) then self:back() end
+        end)
+    end
+    items[#items+1]=action("Choose songbooks…", function()
         self:push{kind="memberships", entry=entry}
-    end)}
+    end)
     if page.book then
         items[#items+1] = action("Remove from this songbook", function()
             if self:changed(Shelf.setMember(page.book, entry.file, false)) then self:back() end
         end)
     end
-    items[#items+1] = action("Delete from Saved songs…", function()
+    items[#items+1] = action(page.version and "Delete this version…" or "Delete from Saved songs…", function()
         self:confirm('Delete “' .. entry.title .. '” (' .. entry.file .. ') from this tablet? This removes the saved file, its key setting and all songbook memberships.',
-            "Delete song", function()
+            page.version and "Delete version" or "Delete song", function()
                 if self:changed(Shelf.deleteSong(entry.file)) then
                     self.entries = nil
                     self:back()
                 end
             end)
     end)
-    return entry.title, items
+    return page.version and (entry.title.." · "..versionLabel(entry)) or entry.title, items
 end
 
 function Browser:memberships(page, state)
@@ -299,7 +380,7 @@ function Browser:reorder(page, state)
                 page.position = index + 1
                 self:render()
             end
-        end, entry.artist)
+        end, bookDetail(entry))
     end
     if #ordered==0 then items[#items+1]={text="No songs to reorder", dim=true} end
     if page.moving then

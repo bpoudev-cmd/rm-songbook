@@ -27,6 +27,15 @@ Use `--koreader-dir` to specify a custom KOReader directory on the tablet. Onlin
 - **Check a fingering.** Open **Chords** to see six-string guitar diagrams for recognized chords in the current key. The screen fits up to 12 chords per page, with larger diagrams for songs with six or fewer chords. Tap a chord to browse alternate shapes where available. Fret numbers are relative to the nut or capo.
 - **Build a set list.** Create or rename songbooks, filter by title or artist, and add songs from the reader, Saved songs or online search. Insert alphabetically or at the end, then reorder as needed. One saved arrangement can belong to several books. Removing it from one book leaves the saved copy available. Deleting it from Saved songs removes its memberships.
 
+### Saved songs and versions
+
+**Saved songs** shows one row per title and artist, with a count when several versions are available. This applies to existing downloads and new ones. Capitalization and extra spaces do not affect grouping. Local text imports, the practice song and downloads without an artist stay separate.
+
+- **Tap** a song to open your preferred version. Without a preference, the last version you opened wins. For older downloads with no opening history, Songbook starts with the most recently saved file.
+- **Long-press** a group, or tap **Manage songs** and select it. Pick an arrangement by type, version number, tab ID or contributor. Choose **Open this version**, **Make preferred**, **Choose songbooks** or **Delete this version**. Select **Use last opened instead** on the preferred version to clear the preference.
+- **Add from Saved songs** lets you choose the exact version for a songbook. Each version keeps its own transposition. A preference change leaves existing set lists alone.
+- Songbook keeps every version offline until you confirm deletion. Deleting a version removes only that file, its saved key and its songbook memberships.
+
 ## Architecture
 
 KOReader loads the Lua modules in [songbook.koplugin](songbook.koplugin/). The Python installer runs on the computer only. Online requests go directly from the tablet to Ultimate Guitar.
@@ -49,7 +58,9 @@ The installer stages the plugin under KOReader's `plugins/` directory. **Back up
 | `ug-<id>.json` | One downloaded arrangement per Ultimate Guitar tab ID |
 | `practice-last-ferry.json` | Saved copy of the bundled practice song |
 | `*.txt` | Imported scores, with the filename stem used as the title |
-| `.songbooks.json` | Songbook membership, order and transposition offsets keyed by score filename |
+| `.songbooks.json` | Songbook membership, order, transposition offsets, opening order and preferred versions |
+
+Grouping is a library view. It never merges or rewrites downloads. The catalog tracks opening order by filename and preferred filenames by normalized artist and title. Older catalogs can omit both fields.
 
 Books reference the same score file, so a saved key change follows that arrangement across books. The shelf stages JSON writes and tracks pending deletion to recover from interrupted changes. KOReader stores the text size separately in its reader settings.
 

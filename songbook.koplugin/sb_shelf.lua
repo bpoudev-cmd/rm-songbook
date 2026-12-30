@@ -65,6 +65,10 @@ local function finishDeletion(state)
             end
         end
         state.offsets[file]=nil
+        state.opened[file]=nil
+        for key,preferred in pairs(state.preferred) do
+            if preferred==file then state.preferred[key]=nil end
+        end
         for _,members in pairs(state.books) do members[file]=nil end
         -- After this commit recovery only touches the staged copy.
         state.purge_only=true
@@ -82,7 +86,7 @@ function Shelf.catalog()
     if not Shelf.ensure() then return nil,"Could not open the song folder." end
     local f,_,errno=io.open(catalogPath(),"rb")
     if not f then
-        if errno==2 then return {version=1,books={},offsets={}} end
+        if errno==2 then return {version=1,books={},offsets={},opened={},preferred={}} end
         return nil,"Could not open the songbook index."
     end
     local raw=f:read("*a")
@@ -94,6 +98,12 @@ function Shelf.catalog()
     end
     for name,members in pairs(state.books) do
         if type(name)~="string" or type(members)~="table" then return nil,"Invalid songbook in the index." end
+    end
+    -- Old indexes have neither field. Loading them never rewrites scores.
+    state.opened=state.opened or {}
+    state.preferred=state.preferred or {}
+    if type(state.opened)~="table" or type(state.preferred)~="table" then
+        return nil,"Could not read the saved version choices."
     end
     if state.pending_delete then
         local done,err=finishDeletion(state)
@@ -116,6 +126,63 @@ end
 
 local fold=require("ffi/utf8proc").lowercase
 Shelf.fold=fold
+
+function Shelf.searchKey(text)
+    return fold((text or ""):gsub("%s+", " "):match("^%s*(.-)%s*$"))
+end
+
+local function groupKey(entry)
+    if not entry.file:match("^ug%-%d+%.json$") then return end
+    local artist,title=Shelf.searchKey(entry.artist),Shelf.searchKey(entry.title)
+    if artist~="" and title~="" then return artist.."\n"..title end
+end
+
+-- Keep the original file order and file identities for all songbook operations.
+function Shelf.groups(entries,state)
+    local groups,byKey={},{}
+    for _,entry in ipairs(entries) do
+        local key=entry.groupKey or entry.file
+        local group=byKey[key]
+        if not group then
+            group={key=key,versions={}}
+            byKey[key]=group
+            groups[#groups+1]=group
+        end
+        group.versions[#group.versions+1]=entry
+        local rank=tonumber(state.opened[entry.file]) or 0
+        if not group.current or rank>group.rank or
+            (rank==group.rank and entry.modified>group.current.modified) then
+            group.current,group.rank=entry,rank
+        end
+        if state.preferred[key]==entry.file then group.preferred=entry end
+    end
+    for _,group in ipairs(groups) do
+        group.current=group.preferred or group.current
+    end
+    return groups,byKey
+end
+
+-- A sequence distinguishes rapid opens even on a tablet with an unset clock.
+-- Keep earlier ranks so removing a version restores the previous choice.
+function Shelf.recordOpen(state,file)
+    if not file:match("^ug%-%d+%.json$") then return true end
+    local latest=0
+    for _,rank in pairs(state.opened) do latest=math.max(latest,tonumber(rank) or 0) end
+    if state.opened[file]==latest then return true end
+    state.opened[file]=latest+1
+    return commit(state)
+end
+
+function Shelf.setPreferred(entry,enabled)
+    local key=groupKey(entry)
+    if not key or lfs.attributes(Shelf.dir.."/"..entry.file,"mode")~="file" then
+        return nil,"Could not find this version."
+    end
+    local state,err=Shelf.catalog()
+    if not state then return nil,err end
+    state.preferred[key]=enabled and entry.file or nil
+    return commit(state)
+end
 
 function Shelf.nameBook(old,name)
     local state,err=Shelf.catalog()
@@ -290,6 +357,7 @@ function Shelf.load(entry)
             end
             local song={title=display(s.title),body=display(s.body),text_format="plain-v1"}
             if type(s.url)=="string" then song.url=s.url end
+            song.version=tonumber(s.version)
             for _,k in ipairs({"artist","kind","tuning","capo","credit"}) do
                 if type(s[k])=="string" then song[k]=display(s[k]) end
             end
@@ -300,12 +368,25 @@ end
 
 function Shelf.entries()
     if not Shelf.ensure() then return nil end
-    local entries={}
+    local entries,firstByKey={},{}
     for filename in lfs.dir(Shelf.dir) do
-        if scoreFile(filename) and
-            lfs.attributes(Shelf.dir.."/"..filename,"mode")=="file" then
+        local attr=scoreFile(filename) and lfs.attributes(Shelf.dir.."/"..filename)
+        if attr and attr.mode=="file" then
             local song=Shelf.load(filename)
-            entries[#entries+1]={file=filename,title=song and song.title or filename,artist=song and song.artist}
+            local entry={file=filename,title=song and song.title or filename,artist=song and song.artist,
+                kind=song and song.kind,version=song and song.version,credit=song and song.credit,
+                modified=attr.modification or 0}
+            local key=groupKey(entry)
+            if key then
+                entry.groupKey=key
+                if firstByKey[key] then
+                    firstByKey[key].multiple=true
+                    entry.multiple=true
+                else
+                    firstByKey[key]=entry
+                end
+            end
+            entries[#entries+1]=entry
         end
     end
     table.sort(entries,function(a,b)
